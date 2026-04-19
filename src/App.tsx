@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Section } from './types';
+import { FinanceProvider } from './context/FinanceContext';
 import Sidebar from './components/layout/Sidebar';
 import Overview from './components/overview/Overview';
 import CashSavings from './components/cash/CashSavings';
@@ -19,11 +20,13 @@ export default function App() {
   }[section];
 
   return (
-    <div className="flex min-h-screen bg-slate-950">
-      <Sidebar active={section} onNavigate={setSection} />
-      <main className="flex-1 ml-56 p-6 min-w-0">
-        {content}
-      </main>
-    </div>
+    <FinanceProvider>
+      <div className="flex min-h-screen bg-slate-950">
+        <Sidebar active={section} onNavigate={setSection} />
+        <main className="flex-1 ml-56 p-6 min-w-0">
+          {content}
+        </main>
+      </div>
+    </FinanceProvider>
   );
 }

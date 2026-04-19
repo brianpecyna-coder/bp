@@ -9,8 +9,10 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { TrendingUp, TrendingDown, Home, PiggyBank, Users } from 'lucide-react';
-import { cashAccounts, children, holdings, properties } from '../../data/mockData';
+import { TrendingUp, Home, PiggyBank, Users, ArrowUpRight, ArrowDownRight, Loader2 } from 'lucide-react';
+import { cashAccounts, children, holdings as mockHoldings, properties } from '../../data/mockData';
+import { useFinance } from '../../context/FinanceContext';
+import PlaidConnect from '../plaid/PlaidConnect';
 import Header from '../layout/Header';
 
 const fmt = (n: number) =>
@@ -29,21 +31,25 @@ const netWorthHistory = [
 const COLORS = ['#6366f1', '#22d3ee', '#a78bfa', '#34d399'];
 
 export default function Overview() {
-  const totalCash = cashAccounts.reduce((s, a) => s + a.balance, 0);
+  const { accounts, holdings: plaidHoldings, transactions, isDemo, loading } = useFinance();
+
+  // Cash: real depository balances or mock
+  const totalCash = isDemo
+    ? cashAccounts.reduce((s, a) => s + a.balance, 0)
+    : accounts.filter((a) => a.type === 'depository').reduce((s, a) => s + (a.balances.current ?? 0), 0);
+
+  // Investments: real holdings or mock
+  const totalInvestments = isDemo
+    ? mockHoldings.reduce((s, h) => s + h.value, 0)
+    : plaidHoldings.reduce((s, h) => s + h.institution_value, 0);
+
+  // Kids + Real estate always manual for now
   const totalKids = children.reduce(
     (s, c) => s + c.accounts.savings + (c.accounts.plan529 ?? 0) + (c.accounts.rothIra ?? 0),
     0
   );
-  const totalInvestments = holdings.reduce((s, h) => s + h.value, 0);
-  const totalRealEstateEquity = properties.reduce(
-    (s, p) => s + (p.currentValue - p.mortgageBalance),
-    0
-  );
+  const totalRealEstateEquity = properties.reduce((s, p) => s + (p.currentValue - p.mortgageBalance), 0);
   const netWorth = totalCash + totalKids + totalInvestments + totalRealEstateEquity;
-
-  const monthlyRentalIncome = properties
-    .filter((p) => p.type === 'rental')
-    .reduce((s, p) => s + (p.monthlyRent ?? 0) - (p.monthlyExpenses ?? 0) - p.monthlyPayment, 0);
 
   const allocationData = [
     { name: 'Cash', value: totalCash },
@@ -52,62 +58,48 @@ export default function Overview() {
     { name: "Kids'", value: totalKids },
   ];
 
-  const summaryCards = [
-    {
-      label: 'Cash & Savings',
-      value: totalCash,
-      icon: PiggyBank,
-      color: 'text-cyan-400',
-      bg: 'bg-cyan-400/10',
-      change: '+$401 this month',
-      up: true,
-    },
-    {
-      label: 'Investments',
-      value: totalInvestments,
-      icon: TrendingUp,
-      color: 'text-indigo-400',
-      bg: 'bg-indigo-400/10',
-      change: '+$7,500 this month',
-      up: true,
-    },
-    {
-      label: 'Real Estate Equity',
-      value: totalRealEstateEquity,
-      icon: Home,
-      color: 'text-emerald-400',
-      bg: 'bg-emerald-400/10',
-      change: '+$2,800 this month',
-      up: true,
-    },
-    {
-      label: "Kids' Accounts",
-      value: totalKids,
-      icon: Users,
-      color: 'text-violet-400',
-      bg: 'bg-violet-400/10',
-      change: '+$1,200 this month',
-      up: true,
-    },
-  ];
+  // Recent transactions (real or mock)
+  const recentTx = isDemo
+    ? children.flatMap((c) => c.transactions).slice(0, 6)
+    : transactions.slice(0, 8).map((t) => ({
+        id: t.transaction_id,
+        date: t.date,
+        description: t.name,
+        amount: Math.abs(t.amount),
+        type: t.amount < 0 ? 'credit' : ('debit' as 'credit' | 'debit'),
+      }));
 
   return (
     <div>
       <Header title="Financial Overview" subtitle="Your complete financial picture at a glance" />
 
+      <div className="mb-6">
+        <PlaidConnect />
+      </div>
+
+      {loading && (
+        <div className="flex items-center gap-2 text-slate-400 text-sm mb-4">
+          <Loader2 size={14} className="animate-spin" /> Syncing live data…
+        </div>
+      )}
+
       {/* Net Worth Hero */}
       <div className="bg-gradient-to-r from-indigo-900/40 to-purple-900/40 border border-indigo-700/30 rounded-2xl p-6 mb-6">
-        <p className="text-slate-400 text-sm mb-1">Total Net Worth</p>
+        <p className="text-slate-400 text-sm mb-1">
+          Total Net Worth {isDemo && <span className="text-amber-400">(demo data)</span>}
+        </p>
         <div className="flex items-end gap-4 mb-4">
           <span className="text-4xl font-bold text-white">{fmt(netWorth)}</span>
-          <span className="flex items-center gap-1 text-emerald-400 text-sm pb-1">
-            <TrendingUp size={14} />
-            +$20,550 (2.28%) this month
-          </span>
+          {isDemo && (
+            <span className="flex items-center gap-1 text-emerald-400 text-sm pb-1">
+              <TrendingUp size={14} />
+              +$20,550 (2.28%) this month
+            </span>
+          )}
         </div>
         <div className="h-40">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={netWorthHistory}>
+            <AreaChart data={isDemo ? netWorthHistory : [{ month: 'Now', value: netWorth }]}>
               <defs>
                 <linearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
@@ -128,7 +120,12 @@ export default function Overview() {
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-        {summaryCards.map(({ label, value, icon: Icon, color, bg, change, up }) => (
+        {[
+          { label: 'Cash & Savings', value: totalCash, icon: PiggyBank, color: 'text-cyan-400', bg: 'bg-cyan-400/10', live: !isDemo },
+          { label: 'Investments', value: totalInvestments, icon: TrendingUp, color: 'text-indigo-400', bg: 'bg-indigo-400/10', live: !isDemo },
+          { label: 'Real Estate Equity', value: totalRealEstateEquity, icon: Home, color: 'text-emerald-400', bg: 'bg-emerald-400/10', live: false },
+          { label: "Kids' Accounts", value: totalKids, icon: Users, color: 'text-violet-400', bg: 'bg-violet-400/10', live: false },
+        ].map(({ label, value, icon: Icon, color, bg, live }) => (
           <div key={label} className="bg-slate-900 border border-slate-800 rounded-xl p-4">
             <div className="flex items-center justify-between mb-3">
               <p className="text-slate-400 text-xs font-medium">{label}</p>
@@ -137,9 +134,8 @@ export default function Overview() {
               </div>
             </div>
             <p className="text-lg font-bold text-white">{fmt(value)}</p>
-            <p className={`text-xs mt-1 flex items-center gap-1 ${up ? 'text-emerald-400' : 'text-red-400'}`}>
-              {up ? <TrendingUp size={10} /> : <TrendingDown size={10} />}
-              {change}
+            <p className="text-xs mt-1 text-slate-500">
+              {live ? <span className="text-emerald-400">● live</span> : 'manual'}
             </p>
           </div>
         ))}
@@ -168,7 +164,7 @@ export default function Overview() {
                   <div className="text-right">
                     <span className="text-xs font-medium text-white">{fmt(d.value)}</span>
                     <span className="text-xs text-slate-500 ml-1">
-                      ({((d.value / netWorth) * 100).toFixed(1)}%)
+                      ({netWorth > 0 ? ((d.value / netWorth) * 100).toFixed(1) : 0}%)
                     </span>
                   </div>
                 </div>
@@ -177,34 +173,35 @@ export default function Overview() {
           </div>
         </div>
 
-        {/* Cash Flow */}
+        {/* Recent Transactions */}
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <h3 className="text-sm font-semibold text-white mb-4">Monthly Cash Flow</h3>
-          <div className="space-y-3">
-            {[
-              { label: 'Salary (net)', amount: 11200, type: 'income' },
-              { label: 'Rental Income (net)', amount: monthlyRentalIncome, type: 'income' },
-              { label: 'Investment Dividends', amount: 340, type: 'income' },
-              { label: 'Mortgage Payments', amount: -(cashAccounts[0].balance > 0 ? 4740 : 0), type: 'expense' },
-              { label: 'Living Expenses', amount: -4800, type: 'expense' },
-              { label: 'Kids Allowances', amount: -240, type: 'expense' },
-              { label: 'Investment Contributions', amount: -2000, type: 'savings' },
-            ].map(({ label, amount, type }) => (
-              <div key={label} className="flex items-center justify-between">
-                <span className="text-xs text-slate-400">{label}</span>
-                <span
-                  className={`text-xs font-semibold ${
-                    type === 'income' ? 'text-emerald-400' : type === 'savings' ? 'text-indigo-400' : 'text-red-400'
-                  }`}
-                >
-                  {amount >= 0 ? '+' : ''}{fmt(amount)}
-                </span>
-              </div>
-            ))}
-            <div className="border-t border-slate-700 pt-3 flex items-center justify-between">
-              <span className="text-xs font-semibold text-white">Net Monthly Surplus</span>
-              <span className="text-sm font-bold text-emerald-400">+{fmt(11200 + monthlyRentalIncome + 340 - 4740 - 4800 - 240 - 2000)}</span>
-            </div>
+          <h3 className="text-sm font-semibold text-white mb-4">
+            Recent Transactions
+            {isDemo && <span className="text-xs font-normal text-amber-400 ml-2">demo</span>}
+          </h3>
+          <div className="space-y-1">
+            {recentTx.length === 0 ? (
+              <p className="text-xs text-slate-500">Connect a bank account to see transactions.</p>
+            ) : (
+              (recentTx as Array<{ id: string; date: string; description: string; amount: number; type: 'credit' | 'debit' }>).map((tx) => (
+                <div key={tx.id} className="flex items-center justify-between py-1.5 border-b border-slate-800/60 last:border-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {tx.type === 'credit' ? (
+                      <ArrowUpRight size={13} className="text-emerald-400 flex-shrink-0" />
+                    ) : (
+                      <ArrowDownRight size={13} className="text-red-400 flex-shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-300 truncate">{tx.description}</p>
+                      <p className="text-xs text-slate-500">{tx.date}</p>
+                    </div>
+                  </div>
+                  <span className={`text-xs font-medium flex-shrink-0 ml-3 ${tx.type === 'credit' ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {tx.type === 'credit' ? '+' : '-'}{fmt(tx.amount)}
+                  </span>
+                </div>
+              ))
+            )}
           </div>
         </div>
       </div>
